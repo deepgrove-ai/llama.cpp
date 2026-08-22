@@ -112,6 +112,8 @@ static __device__ __forceinline__ uint32_t unpack_ksigns(const uint8_t v) {
 #define VDR_Q2_0_Q8_1_MMVQ 1  // Process one 32-element chunk at a time for parallelism
 #define VDR_Q2_0_Q8_1_MMQ  2  // Q2_0 group 64: 128 bits (4 ints) per block, 2 32-element chunks
 
+#define VDR_TQ2_0_Q8_1_MMVQ 2  // TQ2_0 group 256: each int holds 4 elements of each of the 4 bit-planes
+
 #define VDR_Q4_0_Q8_1_MMVQ 2
 #define VDR_Q4_0_Q8_1_MMQ  4
 
@@ -761,6 +763,43 @@ static __device__ __forceinline__ float vec_dot_q2_0_q8_1(
     // Apply Q2_0's single scale and this chunk's Q8_1 scale
     const float d8 = __low2float(bq8_1_chunk->ds);
     return d2 * d8 * sumi;
+}
+
+static __device__ __forceinline__ float vec_dot_tq2_0_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+
+    const block_tq2_0 * btq2_0 = (const block_tq2_0 *) vbq + kbx;
+
+    // TQ2_0 (group 256): one scale, crumbs hold q+1 with q in {-1, 0, 1}
+    // each 32-byte half of qs packs 128 elements in 4 bit-planes, one plane per aligned Q8_1 block
+
+    const float d2 = btq2_0->d;
+
+    int v[VDR_TQ2_0_Q8_1_MMVQ];
+#pragma unroll
+    for (int i = 0; i < VDR_TQ2_0_Q8_1_MMVQ; ++i) {
+        v[i] = get_int_b2(btq2_0->qs, iqs + i);
+    }
+
+    const int bq8_offset = QR_TQ2_0 * (iqs / (QI_TQ2_0/2)); // 4 Q8_1 blocks per half
+    const int kqs        = iqs % (QI_TQ2_0/2);
+
+    float sumf = 0.0f;
+
+#pragma unroll
+    for (int l = 0; l < QR_TQ2_0; ++l) {
+        const block_q8_1 * bq8 = bq8_1 + bq8_offset + l;
+
+        int sumi = 0;
+#pragma unroll
+        for (int i = 0; i < VDR_TQ2_0_Q8_1_MMVQ; ++i) {
+            const int vi = (v[i] >> (2*l)) & 0x03030303;
+            sumi = ggml_cuda_dp4a(__vsub4(vi, 0x01010101), get_int_b4(bq8->qs, kqs + i), sumi);
+        }
+        sumf += __low2float(bq8->ds) * sumi;
+    }
+
+    return d2 * sumf;
 }
 
 static __device__ __forceinline__ float vec_dot_q4_0_q8_1(

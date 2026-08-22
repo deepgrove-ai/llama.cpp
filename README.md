@@ -99,6 +99,28 @@ Q4_K LM head:
   -ngl 0
 ```
 
+### NVIDIA GPU (CUDA)
+
+TQ2_0 matrix multiplication runs natively on CUDA (dequantization + MMVQ kernels), so the full model can be offloaded:
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON
+cmake --build build -j
+
+./build/bin/llama-server \
+  -m models/maple-preview-TQ2_0-head-Q4_K.gguf \
+  -ngl 99
+```
+
+GTX 1080 (8 GiB), TQ2_0 + Q4_K head, 512 prompt tokens, 128 generated tokens, 2 repetitions:
+
+| Device | Prefill (pp512) | Decode (tg128) |
+| --- | ---: | ---: |
+| GTX 1080, `-ngl 99` | 823.94 ± 3.60 tokens/s | 177.26 ± 0.18 tokens/s |
+| CPU only (Xeon Gold 6248R) | 547.39 ± 13.47 tokens/s | 27.94 ± 0.68 tokens/s |
+
+TQ1_0 remains CPU-only; use the TQ2_0 GGUFs for GPU offload.
+
 <div align="center">
 
 <b>LLM inference in C/C++</b>
